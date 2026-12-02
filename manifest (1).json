@@ -1,0 +1,48 @@
+{
+ "name": "محاكي القطر",
+ "short_name": "محاكي القطر",
+ "start_url": "./index.html",
+ "scope": "./",
+ "display": "fullscreen",
+ "orientation": "landscape",
+ "background_color": "#17261c",
+ "theme_color": "#17261c",
+ "lang": "ar",
+ "dir": "rtl",
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any maskable"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any maskable"
+  }
+ ],
+ "id": "train-game",
+ "description": "محاكي قطر: أدِر شركة سكك حديد حوالين العالم، سوق القطارات من كابينة السواق، وتحكم في المحطات والمزلقانات والإشارات.",
+ "categories": [
+  "games",
+  "simulation"
+ ],
+ "screenshots": [
+  {
+   "src": "shot-cab.png",
+   "sizes": "1280x720",
+   "type": "image/png",
+   "form_factor": "wide",
+   "label": "كابينة السواق"
+  },
+  {
+   "src": "shot-map.png",
+   "sizes": "1280x720",
+   "type": "image/png",
+   "form_factor": "wide",
+   "label": "خريطة العالم"
+  }
+ ]
+}
