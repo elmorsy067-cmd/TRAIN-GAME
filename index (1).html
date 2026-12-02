@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#17261c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>محاكي القطر</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#17261c;font-family:Tahoma,Arial,sans-serif;color:#eef}
+canvas{position:fixed;left:0;top:0;touch-action:none;display:block}
+button{font-family:inherit;background:#2b4d3a;color:#fff;border:1px solid #4c7a62;border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer}
+button:active{background:#3c6b52}
+button:disabled{opacity:.45}
+#top{position:fixed;top:0;left:0;right:0;display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:5px 8px;background:rgba(8,18,12,.88);font-size:14px;z-index:5}
+#top button{padding:4px 9px}
+#hud{position:fixed;left:8px;top:50%;transform:translateY(-50%);background:rgba(8,18,12,.9);border:1px solid #4c7a62;border-radius:10px;padding:8px;z-index:5;display:none;text-align:center;min-width:120px}
+#hud .big{font-size:30px;font-weight:bold;color:#ffd24a}
+#hud button{margin:2px;padding:8px 12px;font-size:16px}
+#panel{position:fixed;bottom:0;right:0;width:min(100%,480px);max-height:46vh;background:rgba(8,18,12,.94);border-top:1px solid #4c7a62;border-radius:12px 12px 0 0;z-index:5;display:flex;flex-direction:column}
+#panel.min #pc{display:none}
+#tabs{display:flex;gap:4px;padding:6px}
+#tabs button{flex:1}
+#tabs button.on,.chip.on{background:#d4a017;color:#111;border-color:#d4a017}
+#pc{overflow:auto;padding:4px 10px 12px;font-size:14px;line-height:1.7}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0}
+.chip{display:inline-block;background:#24402f;border:1px solid #4c7a62;border-radius:14px;padding:2px 10px;font-size:13px;color:#fff}
+.chip a{color:#ff9a9a;margin-right:6px;cursor:pointer}
+.card{background:#14261b;border-radius:8px;padding:6px 8px;margin:6px 0}
+input[type=range]{width:100%}
+select{font-family:inherit;padding:5px;border-radius:6px;max-width:48%}
+#toast{position:fixed;top:60px;left:50%;transform:translateX(-50%);background:#d4a017;color:#111;padding:8px 14px;border-radius:10px;z-index:9;display:none;max-width:90%;text-align:center;font-weight:bold}
+.red{color:#ff7b7b}.grn{color:#7bff9b}.gold{color:#ffd24a}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top">
+  <span>💰 <b id="money">0</b> ج</span>
+  <span>📅 يوم <b id="day">1</b></span>
+  <span>👥 وصلوا <b id="deliv">0</b></span>
+  <button onclick="setMult(1)">1×</button><button onclick="setMult(2)">2×</button><button onclick="setMult(4)">4×</button>
+  <button onclick="worldView()">🌍</button><button onclick="toggleFollow()" id="fbtn">📍تتبع</button>
+  <button onclick="zoomBy(1.25)">＋</button><button onclick="zoomBy(0.8)">－</button>
+</div>
+<div id="hud">
+  <div>🚆 <span id="h_n"></span></div>
+  <div class="big"><span id="h_v">0</span> <small>كم/س</small></div>
+  <div>المطلوب: <b id="h_t">0</b></div>
+  <div><button onclick="adj(-10)">－</button><button onclick="adj(10)">＋</button></div>
+  <div><button onclick="adj(-999)">🛑 فرامل</button></div>
+  <div id="h_s" style="font-size:12px"></div>
+</div>
+<div id="toast"></div>
+<div id="panel">
+  <div id="tabs">
+    <button onclick="setTab(0)">🚆 القطارات</button>
+    <button onclick="setTab(1)">🚉 المحطات</button>
+    <button onclick="setTab(2)">🏢 الشركة</button>
+    <button onclick="togglePanel()" style="flex:0 0 auto" id="pbtn">▼</button>
+  </div>
+  <div id="pc"></div>
+</div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d');
+let W=0,H=0,dpr=1;
+function resize(){dpr=Math.min(window.devicePixelRatio||1,1.5);W=window.innerWidth;H=window.innerHeight;cv.width=Math.floor(W*dpr);cv.height=Math.floor(H*dpr);cv.style.width=W+'px';cv.style.height=H+'px';}
+window.addEventListener('resize',resize);resize();
+
+/* ===== بيانات الخريطة (العالم) ===== */
+const RAW=[
+ ['القاهرة',4012,1565,1.4,'مصر',1],['بنها',4252,1505,0.7,'مصر',1],['طنطا',4515,1550,1.0,'مصر',1],['المنصورة',4785,1527,0.9,'مصر',1],['دمياط',5010,1647,0.7,'مصر',1],
+ ['الإسكندرية',4050,1925,1.2,'مصر',1],['دمنهور',4320,1970,0.6,'مصر',1],['الجيزة',3997,1745,0.8,'مصر',1],['الزقازيق',4837,1820,0.7,'مصر',1],['تقاطع',4485,1775,0,'مصر',0],
+ ['لندن',4050,820,1.5,'أوروبا',1],['باريس',4200,980,1.4,'أوروبا',1],['برلين',4500,850,1.2,'أوروبا',1],['روما',4400,1180,1.1,'أوروبا',1],['مدريد',3980,1170,1.0,'أوروبا',1],
+ ['موسكو',5100,760,1.3,'أوروبا',1],['إسطنبول',4850,1130,1.3,'أوروبا',1],
+ ['دبي',5450,1650,1.3,'آسيا',1],['الرياض',5200,1700,1.0,'آسيا',1],['طهران',5550,1350,1.0,'آسيا',1],['دلهي',6250,1550,1.5,'آسيا',1],['مومباي',6050,1800,1.4,'آسيا',1],
+ ['بكين',7300,1100,1.6,'آسيا',1],['شنغهاي',7500,1400,1.6,'آسيا',1],['طوكيو',8000,1150,1.6,'آسيا',1],['سنغافورة',6950,2250,1.2,'آسيا',1],
+ ['سيدني',7900,3500,1.1,'أستراليا',1],
+ ['نيويورك',2300,1150,1.6,'أمريكا',1],['شيكاغو',1900,1100,1.2,'أمريكا',1],['لوس أنجلوس',1000,1300,1.4,'أمريكا',1],['مكسيكو سيتي',1500,1850,1.3,'أمريكا',1],['ساو باولو',2500,2900,1.4,'أمريكا',1],['بوينس آيرس',2300,3550,1.1,'أمريكا',1],
+ ['لاغوس',4150,2300,1.1,'أفريقيا',1],['نيروبي',4850,2500,0.9,'أفريقيا',1],['جوهانسبرج',4700,3250,1.0,'أفريقيا',1]
+];
+const N=RAW.map((a,i)=>({id:i,name:a[0],x:a[1],y:a[2],r:a[3],reg:a[4],st:a[5]}));
+N.forEach(n=>{n.wait=0;n.acc=0;n.man=false;n.sig='green';n.res=null;});
+const E=[[0,1],[1,2],[2,3],[3,4],[7,0],[7,5],[5,6],[6,9],[9,2],[9,8],[3,8],
+ [2,13],[4,16],[8,18],[8,34],[33,5],
+ [10,11],[11,14],[11,12],[11,13],[12,15],[12,16],[13,16],[15,16],
+ [18,17],[17,19],[16,19],[19,20],[17,21],[21,20],[20,22],[22,23],[22,24],[23,24],[21,25],[25,23],[25,26],[15,22],
+ [34,35],[34,33],
+ [27,28],[28,29],[29,30],[27,30],[30,31],[31,32],
+ [27,10],[31,33]];
+const SEA=[[27,10],[31,33],[25,26]];
+const CROSS=[[1,2],[2,3],[5,6],[9,8],[7,5],[6,9],[10,11],[11,12],[27,28],[21,20]];
+const LAND=[
+ [[500,700],[1300,450],[2100,500],[2500,900],[2300,1500],[1900,1900],[1500,2000],[1250,1600],[900,1300],[550,1000]],
+ [[1900,2100],[2500,2150],[2900,2500],[2700,3300],[2300,3900],[2100,3500],[1900,2900]],
+ [[3800,650],[4600,550],[5300,700],[5000,1250],[4100,1330],[3750,1000]],
+ [[3850,1400],[5300,1400],[5400,1900],[5000,2800],[4600,3500],[4200,3000],[3900,2100]],
+ [[5300,600],[6500,400],[8200,600],[8500,1250],[7600,1800],[7100,2400],[6500,1900],[5900,1750],[5400,1450]],
+ [[7300,3000],[8200,2900],[8500,3500],[7700,3900],[7200,3500]]
+];
+const lenMap={},nbr=N.map(()=>[]);
+E.forEach(([a,b])=>{const L=Math.hypot(N[a].x-N[b].x,N[a].y-N[b].y);lenMap[a+'_'+b]=L;lenMap[b+'_'+a]=L;nbr[a].push(b);nbr[b].push(a);});
+const elen=(a,b)=>lenMap[a+'_'+b];
+const crossings=CROSS.map(([a,b])=>{const A=N[a],B=N[b],L=lenMap[a+'_'+b];const ux=(B.x-A.x)/L,uy=(B.y-A.y)/L;
+ return{a,b,L,cs:L*0.5,x:A.x+ux*L*0.5,y:A.y+uy*L*0.5,ux,uy,nx:-uy,ny:ux,keeper:true,manual:false,closed:false,cars:[],cd:Math.random()*4,name:'مزلقان '+A.name+' – '+B.name};});
+
+function findPath(a,b){
+ const dist=N.map(()=>1e9),prev=N.map(()=>-1),done=N.map(()=>false);dist[a]=0;
+ for(let k=0;k<N.length;k++){
+  let u=-1;for(let i=0;i<N.length;i++)if(!done[i]&&(u<0||dist[i]<dist[u]))u=i;
+  if(u<0||dist[u]>=1e9)break;done[u]=true;
+  for(const v of nbr[u]){const nd=dist[u]+lenMap[u+'_'+v];if(nd<dist[v]){dist[v]=nd;prev[v]=u;}}
+ }
+ if(dist[b]>=1e9)return null;
+ const p=[];for(let c=b;c>=0;c=prev[c])p.unshift(c);return p;
+}
+
+/* ===== ثوابت اللعبة ===== */
+const TYPES=[
+ {name:'ديزل إقليمي',cost:6000,cap:80,vmax:80,cars:3,col:'#e0a030'},
+ {name:'سريع',cost:16000,cap:140,vmax:120,cars:4,col:'#3aa0e0'},
+ {name:'فائق السرعة',cost:40000,cap:220,vmax:160,cars:5,col:'#d94a4a'}
+];
+const ROUTES=[[0,1,2,3,4],[5,6,2,3,8],[7,0,1,2,6,5],[8,9,6,5,7],[10,11,12,13,16,15],[27,28,29,30,31,32],[17,21,20,22,24,23,25],[0,13,11,10,27,30,31,33,5],[34,35,33,5,0]];
+const RBT=[[0,1,2,3],[4,5,6,8],[7,4,5,6]];
+const U=0.45,BU=12.6,ACC=18,DEC=45,DAY=60;
+const WAGE={d:500,s:150,k:80};
+const ST={run:'ماشي',dwell:'واقف في المحطة',signal:'مستني الإشارة',trainwait:'مستني القطر اللي قدامه',crash:'🚨 حادث',nodriver:'مفيش سواق',ready:'جاهز — افتح السرعة',idle:'واقف',wait:'واقف (السرعة صفر)'};
+
+let money=8000,day=1,dayT=0,deliv=0,accidents=0,price=15,dayInc=0,mult=1,follow=true,tid=1;
+let trains=[],selT=null,tab=0,noSave=false;
+const cam={x:830,y:450,z:0.5};
+const floats=[];
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const T=id=>trains.find(t=>t.id===id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+let tt=0;
+function toast(m,ms){const e=$('toast');e.textContent=m;e.style.display='block';clearTimeout(tt);tt=setTimeout(()=>{e.style.display='none';},ms||3500);}
+function fl(x,y,txt,col){if(floats.length<25)floats.push({x,y,txt,col,t:0});}
+
+/* ===== القطارات ===== */
+function newTrain(type,stops){
+ const t={id:tid,name:'قطر '+tid,type,node:stops[0],next:-1,d:0,v:0,target:Math.min(70,TYPES[type].vmax),stops:stops.slice(),si:1%stops.length,path:null,pi:0,driver:false,manual:false,dwell:2,pax:0,crash:0,res:-1,ang:0,replan:false,x:N[stops[0]].x,y:N[stops[0]].y,st:'idle'};
+ tid++;trains.push(t);return t;
+}
+function planRoute(t){
+ t.replan=false;
+ if(!t.stops.length){t.path=null;t.next=-1;return;}
+ for(let k=0;k<t.stops.length;k++){
+  const dest=t.stops[t.si%t.stops.length];
+  if(dest!==t.node){const p=findPath(t.node,dest);if(p&&p.length>1){t.path=p;t.pi=0;t.next=p[1];t.d=0;return;}}
+  t.si=(t.si+1)%t.stops.length;
+ }
+ t.path=null;t.next=-1;
+}
+function arrive(t){
+ const n=N[t.node];t.next=-1;t.v=0;t.path=null;t.d=0;
+ if(n.st){
+  const al=t.pax>0?Math.round(t.pax*(0.5+Math.random()*0.45)):0;
+  t.pax-=al;deliv+=al;
+  const bd=Math.min(TYPES[t.type].cap-t.pax,n.wait);
+  n.wait-=bd;t.pax+=bd;
+  let fm=1;
+  if(t.stops.length>1){const ns=t.stops[(t.si+1)%t.stops.length];if(ns!==t.node){const pp=findPath(t.node,ns);if(pp){let ln=0;for(let q=0;q+1<pp.length;q++)ln+=elen(pp[q],pp[q+1]);fm=clamp(ln/400,1,12);}}}
+  const inc=bd*price*fm;money+=inc;dayInc+=inc;
+  if(inc>0)fl(n.x,n.y-30,'+'+fmt(inc),'#7bff9b');
+  t.dwell=2+(al+bd)/30;
+ }
+ t.si=(t.si+1)%Math.max(1,t.stops.length);
+}
+function reachNode(t){
+ const n=t.next;t.node=n;t.d=0;t.pi++;
+ let end=t.pi>=t.path.length-1;
+ if(t.replan&&!end){
+  t.replan=false;
+  if(t.stops.length){
+   const dest=t.stops[t.si%t.stops.length];
+   if(dest===n)end=true;
+   else{const p=findPath(n,dest);if(p&&p.length>1){t.path=p;t.pi=0;}}
+  }
+ }
+ if(end)arrive(t);else t.next=t.path[t.pi+1];
+}
+const brakeDist=v=>{const u=v*U;return u*u/(2*BU);};
+function setPos(t){
+ const a=N[t.node];
+ if(t.next<0){t.x=a.x;t.y=a.y;return;}
+ const b=N[t.next],L=elen(t.node,t.next),f=t.d/L;
+ t.ang=Math.atan2(b.y-a.y,b.x-a.x);t.x=a.x+(b.x-a.x)*f-Math.sin(t.ang)*3;t.y=a.y+(b.y-a.y)*f+Math.cos(t.ang)*3;
+}
+function updTrain(t,h){
+ const ty=TYPES[t.type];
+ if(t.crash>0){t.crash-=h;t.v=0;t.st='crash';return;}
+ const drv=t.manual||t.driver;
+ const cn=N[t.node];
+ if(cn.man&&cn.res===null&&(t.res<0||t.res===t.node)&&(t.next<0||t.d<30)){cn.res=t.id;t.res=t.node;}
+ if(t.next<0){
+  t.v=0;
+  if(t.dwell>0){t.dwell-=h;t.st='dwell';return;}
+  if(!drv){t.st='nodriver';return;}
+  if(t.manual&&t.target<=0){t.st='ready';return;}
+  planRoute(t);
+  if(t.next<0){t.st='idle';return;}
+ }
+ const L=elen(t.node,t.next);let rem=L-t.d;
+ let avail=Infinity,why='';
+ const last=t.pi+1>=t.path.length-1;
+ if(last)avail=rem-0.5;
+ const nn=N[t.next];
+ if(t.res!==t.next&&(nn.sig==='red'||nn.man)){
+  const Z=Math.max(130,brakeDist(t.v)+70);
+  if(rem<=Z){
+   const blk=nn.sig==='red'||(nn.res!==null&&nn.res!==t.id);
+   if(!blk){if(nn.man)nn.res=t.id;t.res=t.next;}
+   else if(rem>38){if(rem-45<avail){avail=rem-45;why='signal';}}
+  }
+ }
+ for(const o of trains){
+  if(o===t)continue;
+  if(o.next<0){if(o.node===t.next&&rem>60){const g=rem-60;if(g<avail){avail=g;why='train';}}continue;}
+  if(o.node===t.node&&o.next===t.next&&o.d>t.d){const g=o.d-t.d-38;if(g<avail){avail=g;why='train';}}
+  else if(t.pi+2<t.path.length&&o.node===t.next&&o.next===t.path[t.pi+2]){const g=rem+o.d-38;if(g<avail){avail=g;why='train';}}
+ }
+ let lim=Math.min(ty.vmax,t.target);
+ if(!drv)lim=0;
+ if(avail<1e8){const al=Math.sqrt(Math.max(0,2*BU*avail))/U;if(al<lim)lim=al;}
+ if(t.v<lim)t.v=Math.min(lim,t.v+ACC*h);else t.v=Math.max(lim,t.v-DEC*h);
+ t.d+=t.v*U*h;
+ t.st=t.v<1?(why==='signal'?'signal':why==='train'?'trainwait':drv?'wait':'nodriver'):'run';
+ rem=L-t.d;
+ if(last?rem<=0.8:t.d>=L)reachNode(t);
+ if(t.res>=0&&t.next>=0&&t.res!==t.next&&!(t.node===t.res&&t.d<30)){
+  if(N[t.res].res===t.id)N[t.res].res=null;
+  t.res=-1;
+ }
+}
+
+/* ===== خطوة المحاكاة ===== */
+function step(h){
+ const dm=Math.max(0,1.8-price/20);
+ for(const n of N){if(!n.st)continue;n.acc+=n.r*dm*h;while(n.acc>=1){n.acc--;if(n.wait<200)n.wait++;}}
+ for(const t of trains){updTrain(t,h);setPos(t);}
+ for(let i=0;i<trains.length;i++)for(let j=i+1;j<trains.length;j++){
+  const a=trains[i],b=trains[j];
+  if(a.crash>0||b.crash>0)continue;
+  if(a.next>=0&&a.node===b.next&&a.next===b.node)continue;
+  if(a.node===b.node&&(a.next<0||a.d<30)&&(b.next<0||b.d<30))continue;
+  if(Math.hypot(a.x-b.x,a.y-b.y)<16&&(a.v>25||b.v>25)){
+   a.crash=8;b.crash=8;a.v=0;b.v=0;money-=1500;accidents++;
+   fl(a.x,a.y-20,'💥 -1500','#ff7b7b');toast('تصادم بين '+a.name+' و '+b.name+'! غرامة 1500 — محتاج رجل إشارة');
+  }
+ }
+ for(const c of crossings){
+  let cl=false;
+  if(c.keeper){
+   for(const t of trains){
+    if(t.next<0)continue;let ahead;
+    if(t.node===c.a&&t.next===c.b)ahead=c.cs-t.d;
+    else if(t.node===c.b&&t.next===c.a)ahead=(c.L-t.d)-c.cs;
+    else continue;
+    if(ahead>-30&&ahead<Math.min(140,c.cs-5)){cl=true;break;}
+   }
+  }else cl=c.manual;
+  c.closed=cl;
+  c.cd-=h;
+  if(c.cd<=0){c.cd=3+Math.random()*6;if(c.cars.length<3){const s=Math.random()<0.5?-110:110;c.cars.push({s,dir:s<0?1:-1});}}
+  for(let k=c.cars.length-1;k>=0;k--){
+   const car=c.cars[k];const stp=22*h;let go=true;
+   if(cl){
+    if(car.dir===1&&car.s<-28&&car.s+stp>=-28)go=false;
+    if(car.dir===-1&&car.s>28&&car.s-stp<=28)go=false;
+   }
+   if(go)for(const o of c.cars){if(o!==car&&o.dir===car.dir&&(o.s-car.s)*car.dir>0&&(o.s-car.s)*car.dir<16){go=false;break;}}
+   if(go)car.s+=car.dir*stp;
+   if(Math.abs(car.s)>115)c.cars.splice(k,1);
+  }
+  if(!cl){
+   for(const t of trains){
+    if(t.crash>0||t.next<0||t.v<5)continue;
+    if(Math.hypot(t.x-c.x,t.y-c.y)<14){
+     for(let k=c.cars.length-1;k>=0;k--){
+      if(Math.abs(c.cars[k].s)<12){c.cars.splice(k,1);money-=1000;accidents++;t.crash=6;t.v=0;fl(c.x,c.y-20,'💥 -1000','#ff7b7b');toast('حادثة على المزلقان! غرامة 1000 — وظّف عامل مزلقان');break;}
+     }
+    }
+   }
+  }
+ }
+ dayT+=h;
+ if(dayT>=DAY){
+  dayT-=DAY;day++;
+  const nd=trains.filter(t=>t.driver).length,ns=N.filter(n=>n.man).length,nk=crossings.filter(c=>c.keeper).length;
+  const w=nd*WAGE.d+ns*WAGE.s+nk*WAGE.k;
+  money-=w;
+  toast('نهاية يوم '+(day-1)+': إيراد '+fmt(dayInc)+' ج — مرتبات '+fmt(w)+' ج',5000);
+  dayInc=0;renderPanel();
+ }
+}
+
+/* ===== التحكم ===== */
+function manualTrain(){return trains.find(t=>t.manual)||null;}
+function setTab(i){tab=i;renderPanel();}
+function togglePanel(){const p=$('panel');p.classList.toggle('min');$('pbtn').textContent=p.classList.contains('min')?'▲':'▼';}
+function setMult(m){mult=m;}
+function worldView(){follow=false;updFollowBtn();cam.x=4500;cam.y=2200;cam.z=clamp(Math.min(W/9000,(H*0.75)/4400),0.06,1);}
+function toggleFollow(){follow=!follow;updFollowBtn();}
+function updFollowBtn(){$('fbtn').style.background=follow?'#d4a017':'';$('fbtn').style.color=follow?'#111':'';}
+function zoomBy(f){cam.z=clamp(cam.z*f,0.06,3);}
+function selTrain(id){selT=T(id);follow=true;updFollowBtn();renderPanel();}
+function setTarget(v){if(selT){selT.target=+v;const e=$('l_tg');if(e)e.textContent=Math.round(selT.target);}}
+function stopNow(){if(selT){selT.target=0;const s=$('sl');if(s)s.value=0;}}
+function adj(d){const t=manualTrain();if(!t)return;t.target=clamp(t.target+d,0,TYPES[t.type].vmax);const s=$('sl');if(s&&selT===t)s.value=t.target;}
+function takeControl(id){trains.forEach(x=>x.manual=false);const t=T(id);t.manual=true;selT=t;follow=true;updFollowBtn();toast('أنت دلوقتي سواق '+t.name+' — W/↑ سرعة، S/↓ تهدئة، مسافة فرامل');renderPanel();}
+function releaseControl(id){const t=T(id);t.manual=false;renderPanel();if(!t.driver)toast(t.name+' هيقف لأنه مفيش سواق — وظّف سواق');}
+function toggleDriver(id){const t=T(id);t.driver=!t.driver;renderPanel();}
+function addStop(){if(!selT)return;selT.stops.push(+$('sel_st').value);selT.replan=true;renderPanel();}
+function rmStop(i){const t=selT;t.stops.splice(i,1);if(t.si>i)t.si--;t.si=t.stops.length?t.si%t.stops.length:0;t.replan=true;renderPanel();}
+function clearStops(){if(!selT)return;selT.stops=[];selT.si=0;selT.replan=true;renderPanel();}
+function goTo(){if(!selT)return;selT.stops=[+$('sel_st').value];selT.si=0;selT.replan=true;toast('أمر مباشر: '+selT.name+' رايح '+N[selT.stops[0]].name);renderPanel();}
+function toggleMan(i){const n=N[i];n.man=!n.man;if(!n.man)n.res=null;renderPanel();}
+function toggleSig(i){N[i].sig=N[i].sig==='red'?'green':'red';renderPanel();}
+function toggleKeeper(i){crossings[i].keeper=!crossings[i].keeper;renderPanel();}
+function toggleGate(i){crossings[i].manual=!crossings[i].manual;renderPanel();}
+function setPrice(v){price=+v;const e=$('l_pr');if(e)e.textContent=price;}
+function buy(i){
+ const ty=TYPES[i];
+ if(money<ty.cost){toast('الفلوس مش كفاية');return;}
+ money-=ty.cost;
+ const grp=RBT[i],cnt=trains.filter(x=>x.type===i).length;const t=newTrain(i,ROUTES[grp[cnt%grp.length]]);
+ selT=t;tab=0;follow=true;updFollowBtn();
+ toast('اشتريت '+t.name+' ('+ty.name+') — وظّف له سواق أو سوقه بنفسك');
+ renderPanel();
+}
+function resetGame(){if(confirm('تبدأ من الأول؟ الحفظ هيتمسح')){noSave=true;try{localStorage.removeItem('qitar_v2');}catch(e){}location.reload();}}
+
+/* ===== الواجهة ===== */
+function stationOptions(){
+ const regs=[];N.forEach(n=>{if(n.st&&regs.indexOf(n.reg)<0)regs.push(n.reg);});
+ return regs.map(r=>`<optgroup label="${r}">`+N.filter(n=>n.st&&n.reg===r).map(n=>`<option value="${n.id}">${n.name}</option>`).join('')+'</optgroup>').join('');
+}
+function trainsTab(){
+ let h='<div class="chips">';
+ trains.forEach(t=>{h+=`<button class="chip ${t===selT?'on':''}" onclick="selTrain(${t.id})">${t.name}${t.manual?' 🎮':''}${t.driver?' 👨‍✈️':''}</button>`;});
+ h+='</div>';
+ const t=selT;
+ if(!t)return h+'<p>اختار قطر من الخريطة أو من فوق.</p>';
+ const ty=TYPES[t.type];
+ h+=`<div class="card"><b class="gold">${t.name}</b> — ${ty.name} (سعة ${ty.cap}، أقصى ${ty.vmax} كم/س)<br>
+ الحالة: <b id="l_st"></b><br>السرعة: <b id="l_v"></b> كم/س | ركاب: <b id="l_p"></b>/${ty.cap}<br>رايح: <b id="l_n"></b></div>`;
+ h+=`<label>السرعة المطلوبة: <b id="l_tg">${Math.round(t.target)}</b> كم/س</label>
+ <input type="range" id="sl" min="0" max="${ty.vmax}" value="${t.target}" oninput="setTarget(this.value)">
+ <div class="chips"><button onclick="stopNow()">🛑 قف</button>`;
+ h+=t.manual?`<button onclick="releaseControl(${t.id})">سلّم للسواق</button>`:`<button onclick="takeControl(${t.id})">🎮 أنا السواق</button>`;
+ h+=t.driver?`<button onclick="toggleDriver(${t.id})">اطرد السواق (${WAGE.d}/يوم)</button>`:`<button onclick="toggleDriver(${t.id})">وظّف سواق (${WAGE.d}/يوم)</button>`;
+ h+='</div>';
+ h+='<div>مسار الرحلة (بالترتيب وبيكرر):</div><div class="chips">';
+ if(!t.stops.length)h+='<span>مفيش محطات</span>';
+ t.stops.forEach((s,i)=>{h+=`<span class="chip ${t.stops.length&&i===t.si%t.stops.length?'on':''}">${i+1}. ${N[s].name} <a onclick="rmStop(${i})">✕</a></span>`;});
+ h+=`</div><div class="chips"><select id="sel_st">${stationOptions()}</select><button onclick="addStop()">➕ ضيف للمسار</button><button onclick="goTo()">⚡ روح دلوقتي</button><button onclick="clearStops()">امسح المسار</button></div>`;
+ return h;
+}
+function stationsTab(){
+ let h='<div style="font-size:12px;opacity:.8">رجل الإشارة بيمنع التصادم عند المحطة. من غيره تقدر تقفل الإشارة بإيدك.</div>';
+ N.forEach(n=>{
+  h+=`<div class="card"><b class="gold">${n.name}</b>${n.st?` — منتظرين: <b id="w_${n.id}">${n.wait}</b>`:''}<br>
+  <button onclick="toggleMan(${n.id})">${n.man?'اطرد رجل الإشارة':'وظّف رجل إشارة ('+WAGE.s+'/يوم)'}</button>
+  <button onclick="toggleSig(${n.id})">الإشارة: ${n.sig==='red'?'<span class="red">🔴 حمرا</span>':'<span class="grn">🟢 خضرا</span>'}</button></div>`;
+ });
+ h+='<div class="gold" style="margin-top:8px"><b>المزلقانات</b></div><div style="font-size:12px;opacity:.8">من غير عامل لازم تقفل البوابة بإيدك قبل القطر، وإلا حوادث وغرامات.</div>';
+ crossings.forEach((c,i)=>{
+  h+=`<div class="card">${c.name}<br>
+  <button onclick="toggleKeeper(${i})">${c.keeper?'اطرد العامل':'وظّف عامل ('+WAGE.k+'/يوم)'}</button>
+  ${c.keeper?'<span class="grn">أوتوماتيك</span>':`<button onclick="toggleGate(${i})">البوابة: ${c.manual?'<span class="red">مقفولة</span>':'<span class="grn">مفتوحة</span>'}</button>`}</div>`;
+ });
+ return h;
+}
+function companyTab(){
+ let h=`<div class="card">سعر التذكرة: <b id="l_pr">${price}</b> ج
+ <input type="range" min="5" max="40" value="${price}" oninput="setPrice(this.value)">
+ <div style="font-size:12px;opacity:.8">السعر الغالي بيقلل عدد الركاب، والرحلات الطويلة بين المدن البعيدة بتجيب فلوس أكتر. المرتب اليومي: سواق ${WAGE.d} — إشارة ${WAGE.s} — مزلقان ${WAGE.k}.</div></div>
+ <div class="gold"><b>اشتري قطر جديد</b></div>`;
+ TYPES.forEach((ty,i)=>{h+=`<div class="card"><b>${ty.name}</b> — سعة ${ty.cap} راكب، سرعة ${ty.vmax} كم/س، ${ty.cars} عربيات<br><button onclick="buy(${i})" ${money<ty.cost?'disabled':''}>اشتري بـ ${fmt(ty.cost)} ج</button></div>`;});
+ h+=`<div class="card">القطارات: ${trains.length} | السواقين: ${trains.filter(t=>t.driver).length} | الحوادث: ${accidents}<br><button onclick="resetGame()">🔄 ابدأ من جديد</button></div>`;
+ return h;
+}
+function renderPanel(){
+ $('pc').innerHTML=tab===0?trainsTab():tab===1?stationsTab():companyTab();
+ document.querySelectorAll('#tabs button').forEach((b,i)=>{if(i<3)b.classList.toggle('on',i===tab);});
+}
+function refreshLive(){
+ $('money').textContent=fmt(money);$('money').className=money<0?'red':'';
+ $('day').textContent=day;$('deliv').textContent=fmt(deliv);
+ const t=selT;
+ if(t&&tab===0){
+  const g=(id,v)=>{const e=$(id);if(e)e.textContent=v;};
+  g('l_st',ST[t.st]||t.st);g('l_v',Math.round(t.v));g('l_p',t.pax);
+  g('l_n',t.path?N[t.path[t.path.length-1]].name:(t.stops.length?N[t.stops[t.si%t.stops.length]].name:'-'));
+ }
+ if(tab===1)N.forEach(n=>{const e=$('w_'+n.id);if(e)e.textContent=n.wait;});
+ const m=manualTrain();
+ $('hud').style.display=m?'block':'none';
+ if(m){$('h_n').textContent=m.name;$('h_v').textContent=Math.round(m.v);$('h_t').textContent=Math.round(m.target);
+  $('h_s').textContent=(ST[m.st]||'')+(m.path?' → '+N[m.path[m.path.length-1]].name:'');}
+}
+
+/* ===== الرسم ===== */
+function line(a,b,c,d){ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();}
+function poly(pts){ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0],pts[i][1]);ctx.closePath();}
+function draw(dt){
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ ctx.fillStyle='#143048';ctx.fillRect(0,0,W,H);
+ if(follow&&selT){const k=Math.min(1,dt*5);cam.x+=(selT.x-cam.x)*k;cam.y+=(selT.y-cam.y)*k;}
+ const z=cam.z,fs=Math.max(11,13/z),sc=Math.max(1,0.5/z);
+ ctx.setTransform(dpr*z,0,0,dpr*z,dpr*(W/2-cam.x*z),dpr*(H/2-cam.y*z));
+ ctx.lineCap='round';ctx.lineJoin='round';
+ for(const L of LAND){poly(L);ctx.fillStyle='#2b4a30';ctx.fill();ctx.strokeStyle='#3c6b45';ctx.lineWidth=4*sc;ctx.stroke();}
+ ctx.strokeStyle='#1d6f9f';ctx.lineWidth=16*sc;
+ for(const [a,b] of SEA)line(N[a].x,N[a].y,N[b].x,N[b].y);
+ for(const [a,b] of E){
+  const A=N[a],B=N[b],L=elen(a,b),nx=-(B.y-A.y)/L,ny=(B.x-A.x)/L;
+  ctx.strokeStyle='#3a3a3a';ctx.lineWidth=11*sc;line(A.x,A.y,B.x,B.y);
+  ctx.strokeStyle='#8a6a40';ctx.lineWidth=9*sc;ctx.setLineDash([2*sc,6*sc]);line(A.x,A.y,B.x,B.y);ctx.setLineDash([]);
+  if(z>0.25){ctx.strokeStyle='#cfd3d6';ctx.lineWidth=1.5*sc;
+   line(A.x+nx*2.6*sc,A.y+ny*2.6*sc,B.x+nx*2.6*sc,B.y+ny*2.6*sc);line(A.x-nx*2.6*sc,A.y-ny*2.6*sc,B.x-nx*2.6*sc,B.y-ny*2.6*sc);}
+ }
+ if(z>0.3)for(const c of crossings){
+  const R=120;
+  ctx.strokeStyle='#6b6b6b';ctx.lineWidth=10;line(c.x-c.nx*R,c.y-c.ny*R,c.x+c.nx*R,c.y+c.ny*R);
+  ctx.strokeStyle='#e8e0a0';ctx.lineWidth=1;ctx.setLineDash([6,8]);line(c.x-c.nx*R,c.y-c.ny*R,c.x+c.nx*R,c.y+c.ny*R);ctx.setLineDash([]);
+  ctx.strokeStyle=c.closed?'#ff3b3b':'#ffffff';ctx.lineWidth=c.closed?3:2;
+  const hl=c.closed?9:3;
+  for(const sg of [-1,1]){const gx=c.x+c.nx*28*sg,gy=c.y+c.ny*28*sg;line(gx-c.ux*hl,gy-c.uy*hl,gx+c.ux*hl,gy+c.uy*hl);}
+  ctx.fillStyle=c.closed?'#ff3b3b':'#3bff6b';ctx.beginPath();ctx.arc(c.x+c.ux*12+c.nx*14,c.y+c.uy*12+c.ny*14,3,0,6.3);ctx.fill();
+  for(const car of c.cars){ctx.save();ctx.translate(c.x+c.nx*car.s,c.y+c.ny*car.s);ctx.rotate(Math.atan2(c.ny,c.nx));ctx.fillStyle='#f0d030';ctx.fillRect(-6,-3.5,12,7);ctx.restore();}
+ }
+ for(const n of N){
+  if(n.st){
+   ctx.fillStyle='#e8e6d8';ctx.fillRect(n.x-18*sc,n.y-12*sc,36*sc,24*sc);
+   ctx.strokeStyle='#444';ctx.lineWidth=1.5*sc;ctx.strokeRect(n.x-18*sc,n.y-12*sc,36*sc,24*sc);
+   const w=Math.min(1,n.wait/120);ctx.fillStyle=w>0.7?'#e04b4b':w>0.4?'#e0b040':'#4bbf6a';ctx.fillRect(n.x-16*sc,n.y+7*sc,32*sc*w,3*sc);
+   ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold '+fs+'px Tahoma,Arial';ctx.fillText(n.name,n.x,n.y-18*sc);
+   if(z>0.12){ctx.fillStyle='#222';ctx.font='bold '+Math.min(fs*0.8,10*sc)+'px Tahoma,Arial';ctx.fillText(n.wait,n.x,n.y+3*sc);}
+  }else{ctx.fillStyle='#cfd3d6';ctx.beginPath();ctx.arc(n.x,n.y,8*sc,0,6.3);ctx.fill();
+   ctx.fillStyle='#fff';ctx.font=fs*0.8+'px Tahoma,Arial';ctx.textAlign='center';ctx.fillText(n.name,n.x,n.y-14*sc);}
+  const red=n.sig==='red'||(n.man&&n.res!==null);
+  ctx.fillStyle=red?'#ff3b3b':'#3bff6b';ctx.beginPath();ctx.arc(n.x+24*sc,n.y-14*sc,5*sc,0,6.3);ctx.fill();
+  if(n.man){ctx.strokeStyle='#4bd0ff';ctx.lineWidth=2*sc;ctx.beginPath();ctx.arc(n.x+24*sc,n.y-14*sc,8*sc,0,6.3);ctx.stroke();}
+ }
+ for(const t of trains){
+  const ty=TYPES[t.type];
+  ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.ang);ctx.scale(sc,sc);
+  for(let i=0;i<ty.cars;i++){
+   const ox=-i*25;ctx.fillStyle=i===0?ty.col:'#8d8f93';ctx.fillRect(ox-11,-5,22,10);
+   ctx.fillStyle='rgba(255,255,255,.55)';ctx.fillRect(ox-7,-3,4,6);ctx.fillRect(ox+1,-3,4,6);
+  }
+  ctx.fillStyle=ty.col;ctx.beginPath();ctx.moveTo(11,-5);ctx.lineTo(16,0);ctx.lineTo(11,5);ctx.closePath();ctx.fill();
+  ctx.restore();
+  if(t.crash>0){ctx.fillStyle='#ff3b3b';ctx.font='bold '+fs*1.4+'px Arial';ctx.textAlign='center';ctx.fillText('💥',t.x,t.y-14*sc);}
+  if(t===selT||t.manual){ctx.strokeStyle=t.manual?'#ffd24a':'#ffffff';ctx.lineWidth=2*sc;ctx.beginPath();ctx.arc(t.x,t.y,20*sc,0,6.3);ctx.stroke();}
+  if(t===selT){ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold '+fs+'px Tahoma,Arial';ctx.fillText(t.name+' · '+Math.round(t.v),t.x,t.y-26*sc);}
+ }
+ for(let i=floats.length-1;i>=0;i--){
+  const f=floats[i];f.t+=dt;if(f.t>1.6){floats.splice(i,1);continue;}
+  ctx.globalAlpha=1-f.t/1.6;ctx.fillStyle=f.col;ctx.font='bold '+fs*1.1+'px Arial';ctx.textAlign='center';ctx.fillText(f.txt,f.x,f.y-f.t*22*sc);ctx.globalAlpha=1;
+ }
+}
+
+/* ===== الإدخال ===== */
+const ptrs=new Map();let moved=0,lastPinch=0;
+const pdist=()=>{const a=[...ptrs.values()];return Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);};
+cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId);}catch(x){}ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(ptrs.size===1)moved=0;if(ptrs.size===2)lastPinch=pdist();});
+cv.addEventListener('pointermove',e=>{
+ const p=ptrs.get(e.pointerId);if(!p)return;
+ const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+ if(ptrs.size===1){if(moved>8){if(follow){follow=false;updFollowBtn();}cam.x-=dx/cam.z;cam.y-=dy/cam.z;}}
+ else if(ptrs.size===2){const d=pdist();if(lastPinch>0)zoomBy(d/lastPinch);lastPinch=d;}
+});
+cv.addEventListener('pointerup',e=>{ptrs.delete(e.pointerId);if(ptrs.size===0&&moved<=8)clickAt(e.clientX,e.clientY);lastPinch=0;});
+cv.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);lastPinch=0;});
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomBy(e.deltaY<0?1.1:0.9);},{passive:false});
+function clickAt(px,py){
+ const wx=(px-W/2)/cam.z+cam.x,wy=(py-H/2)/cam.z+cam.y,r=Math.max(22,30/cam.z);
+ let best=null,bd=r;
+ for(const t of trains){const d=Math.hypot(t.x-wx,t.y-wy);if(d<bd){bd=d;best=t;}}
+ if(best){selT=best;tab=0;follow=true;updFollowBtn();renderPanel();return;}
+ for(let i=0;i<crossings.length;i++){const c=crossings[i];if(Math.hypot(c.x-wx,c.y-wy)<r){
+  if(c.keeper)toast(c.name+': عامل المزلقان شغال أوتوماتيك');else{c.manual=!c.manual;toast(c.name+(c.manual?': اتقفل 🔴':': اتفتح 🟢'));}
+  if(tab===1)renderPanel();return;}}
+ let bn=null,bnd=r;for(const n of N){const d=Math.hypot(n.x-wx,n.y-wy);if(d<bnd){bnd=d;bn=n;}}if(bn){tab=1;renderPanel();}
+}
+window.addEventListener('keydown',e=>{
+ const tg=e.target&&e.target.tagName;if(tg==='INPUT'||tg==='SELECT')return;
+ const k=e.key;
+ if(k==='ArrowUp'||k==='w'||k==='W'){adj(10);e.preventDefault();}
+ else if(k==='ArrowDown'||k==='s'||k==='S'){adj(-10);e.preventDefault();}
+ else if(k===' '){adj(-999);e.preventDefault();}
+ else if(k==='f'||k==='F')toggleFollow();
+});
+
+/* ===== حفظ وتحميل ===== */
+function save(){
+ if(noSave)return;
+ try{localStorage.setItem('qitar_v2',JSON.stringify({money,day,dayT,deliv,accidents,price,tid,trains,nodes:N.map(n=>({w:n.wait,m:n.man,s:n.sig})),cr:crossings.map(c=>({k:c.keeper,m:c.manual}))}));}catch(e){}
+}
+function load(){
+ try{
+  const s=JSON.parse(localStorage.getItem('qitar_v2')||'null');if(!s||!s.trains||!s.trains.length)return false;
+  money=s.money;day=s.day;dayT=s.dayT;deliv=s.deliv;accidents=s.accidents;price=s.price;tid=s.tid;trains=s.trains;
+  trains.forEach(t=>{t.res=-1;});
+  s.nodes.forEach((o,i)=>{N[i].wait=o.w;N[i].man=o.m;N[i].sig=o.s;N[i].res=null;});
+  s.cr.forEach((o,i)=>{crossings[i].keeper=o.k;crossings[i].manual=o.m;});
+  return true;
+ }catch(e){return false;}
+}
+
+/* ===== التشغيل ===== */
+let lastT=0;
+function frame(now){
+ let dt=Math.min(0.1,(now-lastT)/1000);if(!(dt>=0))dt=0;lastT=now;
+ const sdt=dt*mult,steps=Math.max(1,Math.ceil(sdt/0.02)),h=sdt/steps;
+ for(let i=0;i<steps;i++)step(h);
+ draw(dt);
+ requestAnimationFrame(frame);
+}
+function init(){
+ const loaded=load();
+ if(!loaded){
+  const t=newTrain(0,ROUTES[0]);t.manual=true;t.target=0;t.name='قطر ١ (بتاعك)';selT=t;
+  toast('أنت السواق! اضغط W أو ↑ أو زرار ＋ عشان تتحرك. زرار 🌍 بيوريك العالم كله، واشتري قطارات أسرع للرحلات الطويلة',9000);
+ }else{selT=trains.find(t=>t.manual)||trains[0];}
+ cam.z=0.45;
+ if(selT){cam.x=selT.x;cam.y=selT.y;}
+ updFollowBtn();renderPanel();refreshLive();
+ setInterval(refreshLive,250);setInterval(save,15000);
+ window.addEventListener('beforeunload',save);
+ requestAnimationFrame(frame);
+}
+init();
+if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0){window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});}
+</script>
+</body>
+</html>
