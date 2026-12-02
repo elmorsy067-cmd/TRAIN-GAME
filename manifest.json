@@ -22,5 +22,27 @@
    "type": "image/png",
    "purpose": "any maskable"
   }
+ ],
+ "id": "train-game",
+ "description": "محاكي قطر: أدِر شركة سكك حديد حوالين العالم، سوق القطارات من كابينة السواق، وتحكم في المحطات والمزلقانات والإشارات.",
+ "categories": [
+  "games",
+  "simulation"
+ ],
+ "screenshots": [
+  {
+   "src": "shot-cab.png",
+   "sizes": "1280x720",
+   "type": "image/png",
+   "form_factor": "wide",
+   "label": "كابينة السواق"
+  },
+  {
+   "src": "shot-map.png",
+   "sizes": "1280x720",
+   "type": "image/png",
+   "form_factor": "wide",
+   "label": "خريطة العالم"
+  }
  ]
 }
